@@ -1,0 +1,295 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Lienzo de Partículas</title>
+<style>
+  :root {
+    --bg: #0a0a14;
+    --panel-bg: rgba(20, 20, 35, 0.85);
+    --text: #eee;
+    --accent: #7dd3fc;
+    --border: rgba(255,255,255,0.15);
+  }
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0;
+    padding: 0;
+    width: 100%;
+    height: 100%;
+    overflow: hidden;
+    background: var(--bg);
+    font-family: 'Segoe UI', system-ui, sans-serif;
+  }
+  canvas {
+    display: block;
+    position: fixed;
+    top: 0;
+    left: 0;
+    cursor: crosshair;
+  }
+  #panel {
+    position: fixed;
+    top: 16px;
+    left: 16px;
+    background: var(--panel-bg);
+    backdrop-filter: blur(8px);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 14px 16px;
+    color: var(--text);
+    font-size: 13px;
+    z-index: 10;
+    width: 230px;
+    user-select: none;
+    box-shadow: 0 4px 20px rgba(0,0,0,0.4);
+  }
+  #panel h1 {
+    font-size: 15px;
+    margin: 0 0 10px 0;
+    color: var(--accent);
+    font-weight: 600;
+  }
+  #panel .row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 8px;
+    gap: 8px;
+  }
+  #panel label { flex: 1; opacity: 0.85; }
+  #panel input[type="range"] { flex: 1.2; accent-color: var(--accent); }
+  #panel select {
+    background: #1a1a2e;
+    color: var(--text);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    padding: 3px 6px;
+    font-size: 12px;
+  }
+  #panel button {
+    width: 100%;
+    margin-top: 4px;
+    padding: 7px;
+    background: rgba(125, 211, 252, 0.15);
+    border: 1px solid var(--accent);
+    color: var(--accent);
+    border-radius: 8px;
+    cursor: pointer;
+    font-size: 12px;
+    font-weight: 600;
+    transition: background 0.15s;
+  }
+  #panel button:hover { background: rgba(125, 211, 252, 0.3); }
+  #hint {
+    position: fixed;
+    bottom: 14px;
+    left: 50%;
+    transform: translateX(-50%);
+    color: rgba(255,255,255,0.4);
+    font-size: 12px;
+    z-index: 10;
+    user-select: none;
+    text-align: center;
+  }
+  #toggle {
+    position: fixed;
+    top: 16px;
+    right: 16px;
+    z-index: 11;
+    background: var(--panel-bg);
+    border: 1px solid var(--border);
+    color: var(--text);
+    border-radius: 8px;
+    padding: 6px 10px;
+    cursor: pointer;
+    font-size: 12px;
+  }
+  #panel.hidden { display: none; }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+
+<div id="panel">
+  <h1>✨ Lienzo de Partículas</h1>
+  <div class="row">
+    <label for="gravity">Gravedad</label>
+    <select id="gravity">
+      <option value="none">Ninguna</option>
+      <option value="down">Abajo</option>
+      <option value="center" selected>Al centro</option>
+      <option value="mouse">Al mouse</option>
+    </select>
+  </div>
+  <div class="row">
+    <label for="palette">Paleta</label>
+    <select id="palette">
+      <option value="rainbow" selected>Arcoíris</option>
+      <option value="fire">Fuego</option>
+      <option value="ice">Hielo</option>
+      <option value="mono">Mono</option>
+    </select>
+  </div>
+  <div class="row">
+    <label for="trail">Estela</label>
+    <input type="range" id="trail" min="1" max="40" value="8">
+  </div>
+  <div class="row">
+    <label for="burst">Tamaño ráfaga</label>
+    <input type="range" id="burst" min="5" max="150" value="40">
+  </div>
+  <button id="clear">Limpiar lienzo</button>
+</div>
+
+<div id="toggle">☰ Panel</div>
+<div id="hint">Mueve el mouse para dibujar · Clic para una ráfaga · Arrastra para pintar</div>
+
+<script>
+const canvas = document.getElementById('c');
+const ctx = canvas.getContext('2d');
+let W, H;
+function resize() {
+  W = canvas.width = window.innerWidth;
+  H = canvas.height = window.innerHeight;
+}
+resize();
+window.addEventListener('resize', resize);
+
+const mouse = { x: W/2, y: H/2, down: false, lastX: W/2, lastY: H/2 };
+let particles = [];
+
+const palettes = {
+  rainbow: () => `hsl(${Math.random()*360}, 90%, 65%)`,
+  fire: () => `hsl(${10 + Math.random()*40}, 100%, ${50 + Math.random()*20}%)`,
+  ice: () => `hsl(${190 + Math.random()*40}, 90%, ${55 + Math.random()*25}%)`,
+  mono: () => `hsl(0, 0%, ${70 + Math.random()*30}%)`
+};
+
+const els = {
+  gravity: document.getElementById('gravity'),
+  palette: document.getElementById('palette'),
+  trail: document.getElementById('trail'),
+  burst: document.getElementById('burst'),
+  clear: document.getElementById('clear'),
+  panel: document.getElementById('panel'),
+  toggle: document.getElementById('toggle')
+};
+
+els.toggle.addEventListener('click', () => els.panel.classList.toggle('hidden'));
+els.clear.addEventListener('click', () => { particles = []; ctx.clearRect(0,0,W,H); });
+
+class Particle {
+  constructor(x, y, colorFn, speedMul = 1) {
+    const angle = Math.random() * Math.PI * 2;
+    const speed = (Math.random() * 3 + 1) * speedMul;
+    this.x = x;
+    this.y = y;
+    this.vx = Math.cos(angle) * speed;
+    this.vy = Math.sin(angle) * speed;
+    this.life = 1;
+    this.decay = 0.006 + Math.random() * 0.012;
+    this.radius = Math.random() * 3 + 1.5;
+    this.color = colorFn();
+  }
+  update() {
+    const g = els.gravity.value;
+    if (g === 'down') {
+      this.vy += 0.06;
+    } else if (g === 'center') {
+      const dx = W/2 - this.x, dy = H/2 - this.y;
+      const dist = Math.max(Math.hypot(dx, dy), 1);
+      this.vx += (dx/dist) * 0.04;
+      this.vy += (dy/dist) * 0.04;
+    } else if (g === 'mouse') {
+      const dx = mouse.x - this.x, dy = mouse.y - this.y;
+      const dist = Math.max(Math.hypot(dx, dy), 1);
+      this.vx += (dx/dist) * 0.08;
+      this.vy += (dy/dist) * 0.08;
+    }
+    this.vx *= 0.99;
+    this.vy *= 0.99;
+    this.x += this.vx;
+    this.y += this.vy;
+    this.life -= this.decay;
+  }
+  draw() {
+    ctx.globalAlpha = Math.max(this.life, 0);
+    ctx.beginPath();
+    ctx.fillStyle = this.color;
+    ctx.arc(this.x, this.y, this.radius, 0, Math.PI * 2);
+    ctx.fill();
+  }
+}
+
+function spawnTrail(x, y) {
+  const colorFn = palettes[els.palette.value];
+  const count = Math.max(1, Math.round(els.trail.value / 4));
+  for (let i = 0; i < count; i++) {
+    particles.push(new Particle(x, y, colorFn, 0.6));
+  }
+}
+
+function spawnBurst(x, y) {
+  const colorFn = palettes[els.palette.value];
+  const count = parseInt(els.burst.value, 10);
+  for (let i = 0; i < count; i++) {
+    particles.push(new Particle(x, y, colorFn, 2.2));
+  }
+}
+
+canvas.addEventListener('mousemove', (e) => {
+  mouse.x = e.clientX;
+  mouse.y = e.clientY;
+  const dist = Math.hypot(mouse.x - mouse.lastX, mouse.y - mouse.lastY);
+  if (dist > 3 || mouse.down) {
+    spawnTrail(mouse.x, mouse.y);
+    mouse.lastX = mouse.x;
+    mouse.lastY = mouse.y;
+  }
+});
+canvas.addEventListener('mousedown', (e) => {
+  mouse.down = true;
+  spawnBurst(e.clientX, e.clientY);
+});
+canvas.addEventListener('mouseup', () => mouse.down = false);
+canvas.addEventListener('touchstart', (e) => {
+  const t = e.touches[0];
+  spawnBurst(t.clientX, t.clientY);
+  mouse.x = t.clientX; mouse.y = t.clientY;
+  mouse.lastX = t.clientX; mouse.lastY = t.clientY;
+}, { passive: true });
+canvas.addEventListener('touchmove', (e) => {
+  const t = e.touches[0];
+  mouse.x = t.clientX; mouse.y = t.clientY;
+  spawnTrail(t.clientX, t.clientY);
+}, { passive: true });
+
+function animate() {
+  ctx.fillStyle = 'rgba(10, 10, 20, 0.18)';
+  ctx.fillRect(0, 0, W, H);
+
+  for (let i = particles.length - 1; i >= 0; i--) {
+    const p = particles[i];
+    p.update();
+    p.draw();
+    if (p.life <= 0 || p.x < -50 || p.x > W + 50 || p.y < -50 || p.y > H + 50) {
+      particles.splice(i, 1);
+    }
+  }
+  ctx.globalAlpha = 1;
+
+  if (particles.length > 4000) {
+    particles.splice(0, particles.length - 4000);
+  }
+
+  requestAnimationFrame(animate);
+}
+animate();
+
+// Ráfaga de bienvenida
+spawnBurst(W/2, H/2);
+</script>
+</body>
+</html>
